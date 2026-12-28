@@ -1,4 +1,5 @@
 from __future__ import annotations
+import io
 import os
 import stat
 import subprocess
@@ -95,6 +96,7 @@ def test_malformed_lines_skipped(projects, capsys):
     assert "살아남은 말" in out and "malformed=2" in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX permissions")
 def test_out_file_is_private(projects, tmp_path):
     write_session(projects / "-proj", "a", [user("비공개 확인")])
     target = tmp_path / "cache" / "extract.txt"
@@ -126,7 +128,7 @@ def test_cli_entrypoint_runs(projects):
     write_session(projects / "-proj", "a", [user("엔트리포인트")])
     res = subprocess.run([sys.executable, str(SCRIPTS / "extract_history.py"),
                           "--projects-dir", str(projects), "--cwd", "/proj", "--days", "36500"],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, encoding="utf-8")
     assert res.returncode == 0 and "엔트리포인트" in res.stdout
 
 
@@ -165,6 +167,7 @@ def test_cwd_found_beyond_first_200_lines(projects, capsys):
     assert "늦게 나온 cwd" in capsys.readouterr().out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX permissions")
 def test_existing_cache_dir_permissions_tightened(projects, tmp_path):
     write_session(projects / "-proj", "a", [user("권한")])
     cache = tmp_path / "cache"
@@ -196,6 +199,7 @@ def test_oversized_line_skipped_without_loading(projects, capsys, monkeypatch):
     assert "oversized=1" in out.splitlines()[0]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks require Windows privileges")
 def test_symlinked_out_file_refused(projects, tmp_path):
     write_session(projects / "-proj", "a", [user("새면 안 되는 말")])
     victim = tmp_path / "victim.txt"
@@ -207,7 +211,8 @@ def test_symlinked_out_file_refused(projects, tmp_path):
     assert victim.read_text(encoding="utf-8") == "원본"
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0,
+                    reason="requires POSIX permissions and a non-root user")
 def test_unreadable_file_skipped_and_counted(projects, capsys):
     write_session(projects / "-proj", "ok", [user("읽히는 말")])
     bad = write_session(projects / "-proj", "bad", [user("못 읽는 말", session="s-0002-bbbb")])
@@ -220,6 +225,7 @@ def test_unreadable_file_skipped_and_counted(projects, capsys):
     assert "읽히는 말" in out and "unreadable=" in out.splitlines()[0]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX permissions")
 def test_out_dir_gives_each_run_its_own_private_file(projects, tmp_path, capsys):
     write_session(projects / "-proj", "a", [user("고유 파일")])
     out_dir = tmp_path / "cache"
@@ -263,6 +269,38 @@ def test_non_ascii_project_path(tmp_path, projects, capsys):
     assert "한글 경로 발화" in capsys.readouterr().out
 
 
+def test_project_root_decodes_git_output_as_utf8(monkeypatch):
+    root = "C:/사용자/한글_프로젝트"
+
+    def locale_run(command, **kwargs):
+        # Emulate the cp949 text decoder used by subprocess on Korean Windows.
+        stdout = (root + "\n").encode("utf-8").decode(kwargs.get("encoding", "cp949"))
+        return subprocess.CompletedProcess(command, 0, stdout, "")
+
+    monkeypatch.setattr(eh.subprocess, "run", locale_run)
+    assert eh.project_root(root + "/하위") == (root, True)
+
+
+@pytest.mark.parametrize("output", ["body", "path"])
+def test_windows_stdout_is_utf8(projects, tmp_path, monkeypatch, output):
+    text = "한글 발화 🪞"
+    write_session(projects / "-proj", "a", [user(text)])
+    buffer = io.BytesIO()
+    with io.TextIOWrapper(buffer, encoding="cp949") as stdout:
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(sys, "stdout", stdout)
+        args = ("--out-dir", str(tmp_path / "한글_경로_🪞")) if output == "path" else ()
+        assert run(projects, *args) == eh.EXIT_OK
+        stdout.flush()
+        result = buffer.getvalue().decode("utf-8")
+    if output == "body":
+        assert text in result
+    else:
+        path = Path(result.strip())
+        assert path.parent == tmp_path / "한글_경로_🪞"
+        assert text in path.read_text(encoding="utf-8")
+
+
 def test_records_without_cwd_excluded_in_project_scope(projects, capsys):
     no_cwd = user("cwd 없는 발화", session="s-0002-bbbb")
     del no_cwd["cwd"]
@@ -272,6 +310,7 @@ def test_records_without_cwd_excluded_in_project_scope(projects, capsys):
     assert "정상 발화" in out and "cwd 없는 발화" not in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks require Windows privileges")
 def test_symlinked_session_file_ignored(projects, tmp_path, capsys):
     write_session(projects / "-proj", "real", [user("진짜 세션")])
     outside = write_session(tmp_path / "outside", "secret", [user("밖의 파일 내용")])
@@ -296,6 +335,7 @@ def test_out_dir_prunes_stale_extracts(projects, tmp_path, capsys):
     assert not stale.exists() and keep.exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks require Windows privileges")
 def test_symlinked_project_folder_ignored(projects, tmp_path, capsys):
     write_session(projects / "-proj", "real", [user("진짜 세션")])
     outside = tmp_path / "sensitive"
@@ -306,6 +346,7 @@ def test_symlinked_project_folder_ignored(projects, tmp_path, capsys):
     assert "진짜 세션" in out and "링크 폴더 속 내용" not in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks require Windows privileges")
 def test_remove_deletes_only_extract_files(tmp_path):
     ours = tmp_path / "extract-abc.txt"
     ours.write_text("x", encoding="utf-8")

@@ -12,6 +12,7 @@ from typing import Optional, TextIO
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from redact import redact  # noqa: E402
 from safe_io import open_private  # noqa: E402
+from utf8_io import configure_windows_utf8  # noqa: E402
 
 
 MAX_ENTRY = 20_000  # chars; one session summary is a few hundred
@@ -23,11 +24,17 @@ def log_path() -> Path:
 
 
 def main(argv: Optional[list] = None, stdin: Optional[TextIO] = None) -> int:
+    configure_windows_utf8(sys.stdout)
     parser = argparse.ArgumentParser(prog="append_log", description=__doc__)
     parser.add_argument("--project", default=None,
                         help="label for the entry (default: current folder name)")
     args = parser.parse_args(argv)
-    entry = (stdin or sys.stdin).read().strip()
+    try:
+        source = stdin if stdin is not None else configure_windows_utf8(sys.stdin)
+        entry = source.read().strip()
+    except UnicodeError as exc:
+        print(f"cannot read entry: {exc}", file=sys.stderr)
+        return 1
     if not entry:
         print("empty entry; nothing written", file=sys.stderr)
         return 1
@@ -39,9 +46,10 @@ def main(argv: Optional[list] = None, stdin: Optional[TextIO] = None) -> int:
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     block = f"\n## {stamp} · {project}\n\n{redact(entry)}\n"
     try:
+        block.encode("utf-8")  # Reject unencodable input before creating or opening the log.
         with open_private(path, append=True) as fh:
             fh.write(block)
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         print(f"cannot write log: {exc}", file=sys.stderr)
         return 1
     print(path)

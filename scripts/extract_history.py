@@ -16,6 +16,7 @@ from typing import List, NamedTuple, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from redact import redact  # noqa: E402
 from safe_io import prune_stale, write_atomic, write_unique  # noqa: E402
+from utf8_io import configure_windows_utf8  # noqa: E402
 
 MAX_UTTERANCE = 1000
 REDACT_WINDOW = MAX_UTTERANCE * 4  # regexes only ever see a bounded slice
@@ -108,7 +109,7 @@ def project_root(cwd: str) -> Tuple[str, bool]:
     """Return (root, is_git). Inside a git repo the root is the toplevel."""
     try:
         res = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-                             capture_output=True, text=True, timeout=5)
+                             capture_output=True, text=True, encoding="utf-8", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return cwd, False
     top = res.stdout.strip()
@@ -267,6 +268,7 @@ def remove_extract(path: Path) -> int:
 
 
 def main(argv: Optional[list] = None) -> int:
+    configure_windows_utf8(sys.stdout)
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
