@@ -1,11 +1,13 @@
 from __future__ import annotations
 import os
 import stat
+import sys
 
 import pytest
 import safe_io
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX permissions")
 def test_atomic_write_replaces_and_is_private(tmp_path):
     target = tmp_path / "cache" / "extract.txt"
     safe_io.write_atomic(target, "첫째")
